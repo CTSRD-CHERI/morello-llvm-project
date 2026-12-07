@@ -555,6 +555,18 @@ template <class ELFT> void ELFFileBase::init(InputFile::Kind k) {
   elfSyms = reinterpret_cast<const void *>(eSyms.data());
   numELFSyms = uint32_t(eSyms.size());
   stringTable = CHECK(obj.getStringTableForSymtab(*symtabSec, sections), this);
+
+  const Elf_Shdr *sigSec = findSection(sections, SHT_CHERI_C18N_SIG);
+  if (sigSec) {
+    ArrayRef<SymbolSignature> eSigs =
+        CHECK(obj.template getSectionContentsAsArray<SymbolSignature>(*sigSec),
+              this);
+    if (eSigs.size() < numELFSyms)
+      fatal(toString(this) + ": signature section has " + Twine(eSigs.size()) +
+            " entries, less than " + Twine(numELFSyms));
+    elfSigs = eSigs.data();
+    config->hasSigTab = true;
+  }
 }
 
 template <class ELFT>
@@ -1170,6 +1182,9 @@ InputSectionBase *ObjFile<ELFT>::createInputSection(uint32_t idx,
   if (name == ".eh_frame" && !config->relocatable)
     return makeThreadLocal<EhInputSection>(*this, sec, name);
 
+  if (name == ".c18n.signature")
+    return &InputSection::discarded;
+
   if ((sec.sh_flags & SHF_MERGE) && shouldMerge(sec, name))
     return makeThreadLocal<MergeInputSection>(*this, sec, name);
   return makeThreadLocal<InputSection>(*this, sec, name);
@@ -1213,14 +1228,20 @@ void ObjFile<ELFT>::initializeSymbols(const object::ELFFile<ELFT> &obj) {
         fatal(toString(this) + ": common symbol '" + sym->getName() +
               "' has invalid alignment: " + Twine(value));
       hasCommonSyms = true;
-      sym->resolve(
-          CommonSymbol{this, StringRef(), binding, stOther, type, value, size});
+      CommonSymbol newSym{this, StringRef(), binding, stOther, type, value,
+                          size};
+      if (elfSigs)
+        newSym.signature = elfSigs[i];
+      sym->resolve(newSym);
       continue;
     }
 
     // Handle global defined symbols. Defined::section will be set in postParse.
-    sym->resolve(Defined{this, StringRef(), binding, stOther, type, value, size,
-                         nullptr});
+    Defined newSym{this, StringRef(), binding, stOther, type, value, size,
+                   nullptr};
+    if (elfSigs)
+      newSym.signature = elfSigs[i];
+    sym->resolve(newSym);
   }
 
   // Undefined symbols (excluding those defined relative to non-prevailing
@@ -1232,8 +1253,11 @@ void ObjFile<ELFT>::initializeSymbols(const object::ELFFile<ELFT> &obj) {
   for (unsigned i : undefineds) {
     const Elf_Sym &eSym = eSyms[i];
     Symbol *sym = symbols[i];
-    sym->resolve(Undefined{this, StringRef(), eSym.getBinding(), eSym.st_other,
-                           eSym.getType()});
+    Undefined newSym{this, StringRef(), eSym.getBinding(), eSym.st_other,
+                     eSym.getType()};
+    if (elfSigs)
+      newSym.signature = elfSigs[i];
+    sym->resolve(newSym);
     sym->isUsedInRegularObj = true;
     sym->referenced = true;
   }
@@ -1280,6 +1304,8 @@ void ObjFile<ELFT>::initSectionsAndLocalSyms(bool ignoreComdats) {
                                eSym.st_value, eSym.st_size, sec);
     symbols[i]->partition = 1;
     symbols[i]->isUsedInRegularObj = true;
+    if (elfSigs)
+      symbols[i]->signature = elfSigs[i];
   }
 }
 
@@ -1636,8 +1662,11 @@ template <class ELFT> void SharedFile::parse() {
             (name + "@" + verName).toStringRef(versionedNameBuffer));
       }
       if (config->exportUndefDynSyms) {
-	Symbol *s = symtab.addSymbol(
-          Undefined{this, name, sym.getBinding(), sym.st_other, sym.getType()});
+        Undefined newSym{this, name, sym.getBinding(), sym.st_other,
+                         sym.getType()};
+        if (elfSigs)
+          newSym.signature = elfSigs[firstGlobal + i];
+        Symbol *s = symtab.addSymbol(newSym);
         s->exportDynamic = true;
         if (s->isUndefined() && sym.getBinding() != STB_WEAK &&
             config->unresolvedSymbolsInShlib != UnresolvedPolicy::Ignore)
@@ -1663,9 +1692,11 @@ template <class ELFT> void SharedFile::parse() {
 
     uint32_t alignment = getAlignment<ELFT>(sections, sym);
     if (ver == idx) {
-      auto *s = symtab.addSymbol(
-          SharedSymbol{*this, name, sym.getBinding(), sym.st_other,
-                       sym.getType(), sym.st_value, sym.st_size, alignment});
+      SharedSymbol newSym{*this, name, sym.getBinding(), sym.st_other,
+                          sym.getType(), sym.st_value, sym.st_size, alignment};
+      if (elfSigs)
+        newSym.signature = elfSigs[firstGlobal + i];
+      auto *s = symtab.addSymbol(newSym);
       if (s->file == this)
         s->verdefIndex = ver;
     }
@@ -1680,9 +1711,12 @@ template <class ELFT> void SharedFile::parse() {
         reinterpret_cast<const Elf_Verdef *>(verdefs[idx])->getAux()->vda_name;
     versionedNameBuffer.clear();
     name = (name + "@" + verName).toStringRef(versionedNameBuffer);
-    auto *s = symtab.addSymbol(
-        SharedSymbol{*this, saver().save(name), sym.getBinding(), sym.st_other,
-                     sym.getType(), sym.st_value, sym.st_size, alignment});
+    SharedSymbol newSym{*this, saver().save(name), sym.getBinding(),
+                        sym.st_other, sym.getType(), sym.st_value, sym.st_size,
+                        alignment};
+    if (elfSigs)
+      newSym.signature = elfSigs[firstGlobal + i];
+    auto *s = symtab.addSymbol(newSym);
     if (s->file == this)
       s->verdefIndex = idx;
   }

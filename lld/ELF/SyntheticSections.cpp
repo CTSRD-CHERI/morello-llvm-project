@@ -1604,6 +1604,8 @@ DynamicSection<ELFT>::computeContents() {
 
   addInSec(DT_SYMTAB, *part.dynSymTab);
   addInt(DT_SYMENT, sizeof(Elf_Sym));
+  if (config->hasSigTab)
+    addInSec(DT_CHERI_C18N_SIG, *part.sigTab);
   addInSec(DT_STRTAB, *part.dynStrTab);
   addInt(DT_STRSZ, part.dynStrTab->getSize());
   if (!config->zText)
@@ -1778,6 +1780,10 @@ int64_t DynamicReloc::computeAddend() const {
 }
 
 uint32_t DynamicReloc::getSymIndex(SymbolTableBaseSection *symTab) const {
+  if (sym && symTab && symTab->getPartition().sigTab) {
+    if (uint32_t idx = symTab->getPartition().sigTab->getAnonSymIndex(sym))
+      return idx;
+  }
   if (!needsDynSymIndex())
     return 0;
 
@@ -4089,6 +4095,47 @@ void PartitionIndexSection::writeTo(uint8_t *buf) {
     va += 12;
     buf += 12;
   }
+}
+
+SignatureSection::SignatureSection()
+    : SyntheticSection(SHF_ALLOC, SHT_CHERI_C18N_SIG, alignof(Ent),
+                       ".c18n.signature") {
+  this->entsize = sizeof(Ent);
+}
+
+size_t SignatureSection::getSize() const {
+  auto n = getPartition().dynSymTab->getNumSymbols() + anonSyms.size();
+  return n * sizeof(Ent);
+}
+
+void SignatureSection::addAnonSym(Symbol *sym) {
+  std::lock_guard<std::mutex> lock(mu);
+  anonSyms.push_back(sym);
+}
+
+void SignatureSection::finalizeContents() {
+  SmallVector<Symbol *, 0> uniqueSyms;
+  auto n = getPartition().dynSymTab->getNumSymbols();
+  for (Symbol *sym : anonSyms) {
+    if (anonSymNums.try_emplace(sym, n).second) {
+      ++n;
+      uniqueSyms.push_back(sym);
+    }
+  }
+  anonSyms = std::move(uniqueSyms);
+}
+
+void SignatureSection::writeTo(uint8_t *buf) {
+  *buf++ = 0; // The first entry of the symbol table is a null entry
+  for (const SymbolTableEntry &s : getPartition().dynSymTab->getSymbols()) {
+    *buf++ = s.sym->signature.toInt();
+  }
+  for (const Symbol *sym : anonSyms)
+    *buf++ = sym->signature.toInt();
+}
+
+bool SignatureSection::isNeeded() const {
+  return true;
 }
 
 void InStruct::reset() {

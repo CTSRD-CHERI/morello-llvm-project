@@ -681,6 +681,13 @@ def morello_no_bounded_memargs : Flag<["-"], "no-morello-bounded-memargs">, Flag
 def cheri_codeptr_relocs : Flag<["-"], "cheri-codeptr-relocs">, Flags<[CC1Option]>, Group<cheri_Group>,
   HelpText<"Emit relocations for code pointers differently from function pointers">;
 
+def cheri_c18n_func_signature : Flag<["-"], "cheri-c18n-func-signature">, Flags<[CC1Option]>,
+  Group<cheri_Group>,
+  HelpText<"Emit function signature information in dedicated ELF section">;
+def cheri_c18n_no_func_signature : Flag<["-"], "no-cheri-c18n-func-signature">, Flags<[CC1Option]>,
+  Group<cheri_Group>,
+  HelpText<"Do not emit function signature information">;
+
 class InternalDriverOpt : Group<internal_driver_Group>,
   Flags<[NoXarchOption, HelpHidden]>;
 def driver_mode : Joined<["--"], "driver-mode=">, Group<internal_driver_Group>,

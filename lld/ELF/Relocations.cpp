@@ -922,6 +922,13 @@ static void addRelativeReloc(InputSectionBase &isec, uint64_t offsetInSec,
   if (expr == R_ABS_CAP && target->relativeCapFuncRel &&
       type != target->symbolicCodeCapRel && sym.isFunc())
     relativeType = *target->relativeCapFuncRel;
+  if ((sym.isFunc() || sym.isGnuIFunc()) &&
+      (relativeType == target->relativeCapRel ||
+       relativeType == target->relativeCapFuncRel ||
+       relativeType == target->iRelativeRel) &&
+      isec.name != ".gcc_except_table" && part.sigTab) {
+    part.sigTab->addAnonSym(&sym);
+  }
   part.relaDyn->addRelativeReloc<shard>(relativeType, isec, offsetInSec, sym,
                                         addend, type, expr);
 }

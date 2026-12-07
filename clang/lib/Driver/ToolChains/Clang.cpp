@@ -1831,6 +1831,8 @@ void Clang::AddAArch64TargetArgs(const ArgList &Args,
   CollectARMPACBTIOptions(getToolChain(), Args, CmdArgs, true /*isAArch64*/);
 
   addMorelloFlags(Args, CmdArgs, ABIName);
+  Args.AddLastArg(CmdArgs, options::OPT_cheri_c18n_func_signature,
+                  options::OPT_cheri_c18n_no_func_signature);
 
   // Handle -msve_vector_bits=<bits>
   if (Arg *A = Args.getLastArg(options::OPT_msve_vector_bits_EQ)) {

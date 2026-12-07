@@ -102,6 +102,10 @@ def FeatureMorelloTgotTlsCompat : SubtargetFeature<"morello-tgot-tls-compat",
   "Internal_HasMorelloTgotTlsCompat", "true",
   "Emit purecap Morello TGOT TLS code compatible with traditional TLS code">;
 
+def FeatureMorelloFuncSignature : SubtargetFeature<"cheri-c18n-func-signature",
+  "Internal_HasMorelloFuncSignature", "true",
+  "Emit function signature information in dedicated ELF section">;
+
 def FeatureC64 : SubtargetFeature<"c64", "Internal_HasC64", "true",
   "Enable C64 mode", [FeatureMorello]>;
 

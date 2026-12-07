@@ -205,6 +205,7 @@ private:
   bool parseDirectiveCFIMTETaggedFrame();
 
   bool parseDirectiveVariantPCS(SMLoc L);
+  bool parseC18NSignature(SMLoc L);
 
   void FixModeAfterArchChange(bool WasC64, SMLoc Loc);
   bool parseDirectiveCode(SMLoc L);
@@ -7193,6 +7194,8 @@ bool AArch64AsmParser::ParseDirective(AsmToken DirectiveID) {
     parseDirectiveVariantPCS(Loc);
   else if (IDVal == ".code")
     parseDirectiveCode(Loc);
+  else if (IDVal == ".c18n_signature")
+    parseC18NSignature(Loc);
   else if (IsMachO) {
     if (IDVal == MCLOHDirectiveName())
       parseDirectiveLOH(IDVal, Loc);
@@ -7836,6 +7839,40 @@ bool AArch64AsmParser::parseDirectiveVariantPCS(SMLoc L) {
     return true;
   getTargetStreamer().emitDirectiveVariantPCS(
       getContext().getOrCreateSymbol(Name));
+  return false;
+}
+
+/// parseC18NSignature
+/// ::= .c18n_signature symbolname, value, is_callee
+bool AArch64AsmParser::parseC18NSignature(SMLoc L) {
+  MCAsmParser &Parser = getParser();
+
+  StringRef Name;
+  if (Parser.parseIdentifier(Name))
+    return TokError("expected symbol name");
+  MCSymbol *Sym = getContext().getOrCreateSymbol(Name);
+
+  if (parseComma())
+    return true;
+
+  if (Parser.getTok().isNot(AsmToken::Integer))
+    return TokError("expected integer signature value");
+  SymbolSignature Sig = SymbolSignature::fromInt(Parser.getTok().getIntVal());
+  Parser.Lex();
+
+  if (parseComma())
+    return true;
+
+  if (Parser.getTok().isNot(AsmToken::Integer))
+    return TokError("expected integer callee flag");
+  bool Callee = Parser.getTok().getIntVal() != 0;
+  Parser.Lex();
+
+  if (parseEOL())
+    return true;
+
+  getStreamer().emitC18NSignature(Sym, Sig, Callee);
+
   return false;
 }
 

@@ -16,6 +16,7 @@
 #include "Target.h"
 #include "Writer.h"
 #include "lld/Common/ErrorHandler.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/Demangle/Demangle.h"
 #include "llvm/Support/Compiler.h"
 #include <cstring>
@@ -26,7 +27,7 @@ using namespace llvm::ELF;
 using namespace lld;
 using namespace lld::elf;
 
-static_assert(sizeof(SymbolUnion) <= 64, "SymbolUnion too large");
+static_assert(sizeof(SymbolUnion) <= 72, "SymbolUnion too large");
 
 template <typename T> struct AssertSymbol {
   static_assert(std::is_trivially_destructible<T>(),
@@ -522,7 +523,45 @@ void Symbol::mergeProperties(const Symbol &other) {
   }
 }
 
+void Symbol::resolveSignature(llvm::SymbolSignature oldSig, InputFile *oldFile,
+                              const Symbol &other) {
+  if (isUndefined()) {
+    if (other.isUndefined() && !signature.meet(other.signature))
+      fatal("Incompatible signatures for " + getName() + ": " +
+            Twine::utohexstr(signature.toInt()) + " in " + toString(file) +
+            " and " + Twine::utohexstr(other.signature.toInt()) + " in " +
+            toString(other.file));
+  } else if (isCommon() || isDefined() || isShared()) {
+    // If the other symbol is undefined, then require that the signature is safe
+    // relative to the other symbol.
+    // If the other symbol is defined, then require that the signature is safe
+    // relative to the old signature.
+    llvm::SymbolSignature refSig =
+        other.isUndefined() ? other.signature : oldSig;
+    InputFile *refFile = other.isUndefined() ? other.file : oldFile;
+    // When the signature is invalid,
+    // - If the other symbol is undefined, use the other symbol's signature;
+    // - If the other symbol is defined, use the old symbol's signature.
+    if (!signature.valid)
+      signature = refSig;
+    if (!signature.leq(refSig))
+      fatal("Incompatible signatures for defined symbol " + getName() + ": " +
+            Twine::utohexstr(signature.toInt()) + " in " + toString(file) +
+            " and " + Twine::utohexstr(refSig.toInt()) + " in " +
+            toString(refFile) + " and other " +
+            Twine::utohexstr(other.signature.toInt()) + " in " +
+            toString(other.file));
+  }
+}
+
 void Symbol::resolve(const Undefined &other) {
+  bool wasPlaceholder = isPlaceholder();
+  llvm::SymbolSignature oldSig = signature;
+  InputFile *oldFile = file;
+  auto sigGuard = make_scope_exit([&] {
+    if (!wasPlaceholder)
+      resolveSignature(oldSig, oldFile, other);
+  });
   if (other.visibility() != STV_DEFAULT) {
     uint8_t v = visibility(), ov = other.visibility();
     setVisibility(v == STV_DEFAULT ? ov : std::min(v, ov));
@@ -703,6 +742,13 @@ void Symbol::checkDuplicate(const Defined &other) const {
 }
 
 void Symbol::resolve(const CommonSymbol &other) {
+  bool wasPlaceholder = isPlaceholder();
+  llvm::SymbolSignature oldSig = signature;
+  InputFile *oldFile = file;
+  auto sigGuard = make_scope_exit([&] {
+    if (!wasPlaceholder)
+      resolveSignature(oldSig, oldFile, other);
+  });
   if (other.exportDynamic)
     exportDynamic = true;
   if (other.visibility() != STV_DEFAULT) {
@@ -741,6 +787,13 @@ void Symbol::resolve(const CommonSymbol &other) {
 }
 
 void Symbol::resolve(const Defined &other) {
+  bool wasPlaceholder = isPlaceholder();
+  llvm::SymbolSignature oldSig = signature;
+  InputFile *oldFile = file;
+  auto sigGuard = make_scope_exit([&] {
+    if (!wasPlaceholder)
+      resolveSignature(oldSig, oldFile, other);
+  });
   if (other.exportDynamic)
     exportDynamic = true;
   if (other.visibility() != STV_DEFAULT) {
@@ -791,6 +844,13 @@ void Symbol::resolve(const LazyObject &other) {
 }
 
 void Symbol::resolve(const SharedSymbol &other) {
+  bool wasPlaceholder = isPlaceholder();
+  llvm::SymbolSignature oldSig = signature;
+  InputFile *oldFile = file;
+  auto sigGuard = make_scope_exit([&] {
+    if (!wasPlaceholder)
+      resolveSignature(oldSig, oldFile, other);
+  });
   exportDynamic = true;
   if (isPlaceholder()) {
     other.overwrite(*this);

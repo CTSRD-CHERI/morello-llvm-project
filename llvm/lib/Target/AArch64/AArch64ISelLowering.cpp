@@ -6780,6 +6780,129 @@ AArch64TargetLowering::allocateLazySaveBuffer(SDValue &Chain, const SDLoc &DL,
   return TPIDR2Obj;
 }
 
+/// Compute a c18n function signature from ABI argument locations. Unless the
+/// function returns via an indirect argument, the return-register signature is
+/// left undecided.
+static SymbolSignature
+computeC18NSignature(const SmallVectorImpl<CCValAssign> &ArgLocs, bool UsesC9,
+                     const TargetRegisterInfo *TRI) {
+  SymbolSignature Sig{};
+  Sig.valid = 1;
+  Sig.ret_args = SymbolSignature::RET_NONE;
+  Sig.mem_args = UsesC9 ? 1 : 0;
+  static constexpr MCPhysReg Regs[SymbolSignature::MaxRegArgs] = {
+      AArch64::C0, AArch64::C1, AArch64::C2, AArch64::C3,
+      AArch64::C4, AArch64::C5, AArch64::C6, AArch64::C7};
+  for (const CCValAssign &VA : ArgLocs) {
+    if (!VA.isRegLoc()) {
+      Sig.mem_args = 1;
+      continue;
+    }
+    MCRegister Reg = VA.getLocReg();
+    if (Reg == AArch64::C8 || Reg == AArch64::X8)
+      Sig.ret_args = SymbolSignature::RET_INDIRECT;
+    else if (Reg == AArch64::C9)
+      Sig.mem_args = 1;
+    else {
+      for (unsigned char I = 1; I <= SymbolSignature::MaxRegArgs; ++I) {
+        if (TRI->isSubRegisterEq(Regs[I - 1], Reg)) {
+          Sig.reg_args = std::max(Sig.reg_args, I);
+          break;
+        }
+      }
+    }
+  }
+  return Sig;
+}
+
+/// Compute a c18n return-register signature from a function's IR return type
+/// and attributes, independent of whether it exits via return, tail call,
+/// or unreachable. The OutputArg construction duplicates
+/// SelectionDAGBuilder::visitRet.
+static SymbolSignature::RetArgs
+computeC18NRetArgs(const AArch64TargetLowering &TLI, const Function &F,
+                   CallingConv::ID CallConv, bool IsVarArg,
+                   MachineFunction &MF, SelectionDAG &DAG) {
+  Type *RetTy = F.getReturnType();
+  if (RetTy->isVoidTy())
+    return SymbolSignature::RET_NONE;
+
+  const DataLayout &DL = DAG.getDataLayout();
+  SmallVector<EVT, 4> ValueVTs;
+  ComputeValueVTs(TLI, DL, RetTy, ValueVTs);
+
+  bool NeedsRegBlock = TLI.functionArgumentNeedsConsecutiveRegisters(
+      RetTy, CallConv, /*IsVarArg=*/false, DL);
+  ISD::NodeType ExtendKind = ISD::ANY_EXTEND;
+  if (F.getAttributes().hasRetAttr(Attribute::SExt))
+    ExtendKind = ISD::SIGN_EXTEND;
+  else if (F.getAttributes().hasRetAttr(Attribute::ZExt))
+    ExtendKind = ISD::ZERO_EXTEND;
+  bool RetInReg = F.getAttributes().hasRetAttr(Attribute::InReg);
+
+  LLVMContext &Context = *DAG.getContext();
+  SmallVector<ISD::OutputArg, 4> Outs;
+  for (unsigned J = 0, E = ValueVTs.size(); J != E; ++J) {
+    EVT VT = ValueVTs[J];
+    if (ExtendKind != ISD::ANY_EXTEND && VT.isInteger())
+      VT = TLI.getTypeForExtReturn(Context, VT, ExtendKind);
+
+    unsigned NumParts = TLI.getNumRegistersForCallingConv(Context, CallConv, VT);
+    MVT PartVT = TLI.getRegisterTypeForCallingConv(Context, CallConv, VT);
+
+    ISD::ArgFlagsTy Flags;
+    if (RetInReg)
+      Flags.setInReg();
+    if (RetTy->isPointerTy()) {
+      Flags.setPointer();
+      Flags.setPointerAddrSpace(cast<PointerType>(RetTy)->getAddressSpace());
+    }
+    if (NeedsRegBlock) {
+      Flags.setInConsecutiveRegs();
+      if (J == E - 1)
+        Flags.setInConsecutiveRegsLast();
+    }
+    if (ExtendKind == ISD::SIGN_EXTEND)
+      Flags.setSExt();
+    else if (ExtendKind == ISD::ZERO_EXTEND)
+      Flags.setZExt();
+
+    for (unsigned I = 0; I < NumParts; ++I)
+      Outs.push_back(ISD::OutputArg(Flags, PartVT, VT, /*isfixed=*/true, 0, 0));
+  }
+
+  SmallVector<CCValAssign, 16> RVLocs;
+  CCState CCInfo(CallConv, IsVarArg, MF, RVLocs, Context);
+  CCInfo.AnalyzeReturn(Outs, TLI.CCAssignFnForReturn(CallConv));
+  return SymbolSignature::retArgsFromCount(
+      CCInfo.getFirstUnallocated({AArch64::X0, AArch64::X1}));
+}
+
+/// Check whether a direct call site's IR type and ABI-affecting attributes
+/// match a prototyped callee declaration. This is used to skip incompatible UB
+/// call sites so they do not poison the symbol's signature via meet().
+static bool isCallCompatibleWithCallee(const CallBase *CB,
+                                       const Function *CalleeFn) {
+  if (!CB || !CalleeFn)
+    return true;
+  // Unprototyped K&R declarations lower to `(...)`; trust the call site.
+  if (CalleeFn->isVarArg() && CalleeFn->arg_empty())
+    return true;
+  if (CB->getFunctionType() != CalleeFn->getFunctionType())
+    return false;
+  // Under opaque pointers, sret and byval are parameter attributes rather than
+  // part of FunctionType, so check them explicitly on the call site.
+  const AttributeList &CallAttrs = CB->getAttributes();
+  for (unsigned I = 0, E = CalleeFn->arg_size(); I != E; ++I) {
+    if (CallAttrs.hasParamAttr(I, Attribute::StructRet) !=
+            CalleeFn->hasParamAttribute(I, Attribute::StructRet) ||
+        CallAttrs.hasParamAttr(I, Attribute::ByVal) !=
+            CalleeFn->hasParamAttribute(I, Attribute::ByVal))
+      return false;
+  }
+  return true;
+}
+
 SDValue AArch64TargetLowering::LowerFormalArguments(
     SDValue Chain, CallingConv::ID CallConv, bool isVarArg,
     const SmallVectorImpl<ISD::InputArg> &Ins, const SDLoc &DL,
@@ -7107,6 +7230,16 @@ SDValue AArch64TargetLowering::LowerFormalArguments(
     }
   }
   assert((ArgLocs.size() + ExtraArgLocs) == Ins.size());
+
+  if (Subtarget->hasMorelloFuncSignature()) {
+    // Record the callee's signature from ABI argument locations and its own
+    // IR return type.
+    MF.Signature = computeC18NSignature(
+        ArgLocs, UseC9, MF.getRegInfo().getTargetRegisterInfo());
+    if (MF.Signature.ret_args != SymbolSignature::RET_INDIRECT)
+      MF.Signature.ret_args =
+          computeC18NRetArgs(*this, F, CallConv, isVarArg, MF, DAG);
+  }
 
   // Insert the SMSTART if this is a locally streaming function and
   // make sure it is Glued to the last CopyFromReg value.
@@ -8293,6 +8426,33 @@ AArch64TargetLowering::LowerCall(CallLoweringInfo &CLI,
     Chain = DAG.getCopyToReg(Chain, DL, RegToPass.first,
                              RegToPass.second, InGlue);
     InGlue = Chain.getValue(1);
+  }
+
+  if (Subtarget->hasMorelloFuncSignature()) {
+    auto computeCallSig = [&]() {
+      bool UsesC9 = llvm::any_of(RegsToPass, [](const auto &R) {
+        return R.first == AArch64::C9;
+      });
+      SymbolSignature Sig = computeC18NSignature(ArgLocs, UsesC9, TRI);
+      if (Sig.ret_args != SymbolSignature::RET_INDIRECT) {
+        SmallVector<CCValAssign, 16> RVLocs;
+        CCState RVInfo(CallConv, IsVarArg, MF, RVLocs, *DAG.getContext());
+        RVInfo.AnalyzeCallResult(Ins, CCAssignFnForReturn(CallConv));
+        Sig.ret_args = SymbolSignature::retArgsFromCount(
+            RVInfo.getFirstUnallocated({AArch64::X0, AArch64::X1}));
+      }
+      return Sig;
+    };
+
+    // Record the caller-side signature for direct external calls.
+    if (auto *G = dyn_cast<GlobalAddressSDNode>(Callee)) {
+      const GlobalValue *GV = G->getGlobal();
+      if (!GV->hasLocalLinkage() &&
+          isCallCompatibleWithCallee(CLI.CB, dyn_cast<Function>(GV)))
+        MF.CallSignatures[GV].meet(computeCallSig());
+    } else if (auto *S = dyn_cast<ExternalSymbolSDNode>(Callee)) {
+      MF.ExtCallSignatures[S->getSymbol()].meet(computeCallSig());
+    }
   }
 
   // If the callee is a GlobalAddress/ExternalSymbol node (quite common, every

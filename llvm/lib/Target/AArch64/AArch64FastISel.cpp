@@ -3149,6 +3149,10 @@ bool AArch64FastISel::fastLowerCall(CallLoweringInfo &CLI) {
   if (!Callee && !Symbol)
     return false;
 
+  // Fall back to SelectionDAG so LowerCall() records c18n caller signatures.
+  if (Subtarget->hasMorelloFuncSignature())
+    return false;
+
   // Allow SelectionDAG isel to handle calls to functions like setjmp that need
   // a bti instruction following the call.
   if (CLI.CB && CLI.CB->hasFnAttr(Attribute::ReturnsTwice) &&

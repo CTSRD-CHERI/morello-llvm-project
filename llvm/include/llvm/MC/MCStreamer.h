@@ -26,6 +26,7 @@
 #include "llvm/Support/Error.h"
 #include "llvm/Support/MD5.h"
 #include "llvm/Support/SMLoc.h"
+#include "llvm/Support/SymbolSignature.h"
 #include "llvm/Support/VersionTuple.h"
 #include "llvm/TargetParser/ARMTargetParser.h"
 #include <cassert>
@@ -1207,6 +1208,9 @@ public:
 
   /// Do finalization for the streamer at the end of a section.
   virtual void doFinalizationAtSectionEnd(MCSection *Section) {}
+
+  virtual void emitC18NSignature(MCSymbol *Sym, SymbolSignature Sig,
+                                 bool Callee);
 };
 
 /// Create a dummy machine code streamer, which does nothing. This is useful for
