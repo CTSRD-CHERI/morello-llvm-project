@@ -35,6 +35,7 @@ class MCObjectWriter {
 protected:
   std::vector<const MCSymbol *> AddrsigSyms;
   bool EmitAddrsigSection = false;
+  bool EmitC18NSignatureSection = false;
 
   MCObjectWriter() = default;
 
@@ -44,7 +45,7 @@ public:
   virtual ~MCObjectWriter();
 
   /// lifetime management
-  virtual void reset() {}
+  virtual void reset() { EmitC18NSignatureSection = false; }
 
   /// \name High-Level API
   /// @{
@@ -115,6 +116,8 @@ public:
   virtual void addCInfoSymEntry(StringRef Name, StringRef Metadata) {
     report_fatal_error("addCInfoSymEntry is only supported on XCOFF targets");
   }
+  void emitC18NSignatureSection() { EmitC18NSignatureSection = true; }
+
   /// Write the object file and returns the number of bytes written.
   ///
   /// This routine is called by the assembler after layout and relaxation is

@@ -403,6 +403,9 @@ public:
   void emitAddrsig() override;
   void emitAddrsigSym(const MCSymbol *Sym) override;
 
+  void emitC18NSignature(MCSymbol *Sym, SymbolSignature Sig,
+                         bool Callee) override;
+
   /// If this file is backed by an assembly streamer, this dumps the specified
   /// string in the output .s file. This capability is indicated by the
   /// hasRawTextSupport() predicate.
@@ -2508,6 +2511,16 @@ void MCAsmStreamer::emitAddrsig() {
 void MCAsmStreamer::emitAddrsigSym(const MCSymbol *Sym) {
   OS << "\t.addrsig_sym ";
   Sym->print(OS, MAI);
+  EmitEOL();
+}
+
+void MCAsmStreamer::emitC18NSignature(MCSymbol *Sym, SymbolSignature Sig,
+                                      bool Callee) {
+  OS << "\t.c18n_signature\t";
+  Sym->print(OS, MAI);
+  OS << ", 0x";
+  OS.write_hex(Sig.toInt());
+  OS << ", " << (Callee ? 1 : 0);
   EmitEOL();
 }
 

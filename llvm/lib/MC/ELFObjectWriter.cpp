@@ -127,6 +127,8 @@ struct ELFWriter {
 
   StringTableBuilder StrTabBuilder{StringTableBuilder::ELF};
 
+  std::vector<uint8_t> Sigtab;
+
   /// @}
 
   // This holds the symbol table index of the last local symbol.
@@ -663,6 +665,7 @@ void ELFWriter::computeSymbolTable(
 
   // The first entry is the undefined symbol entry.
   Writer.writeSymbol(0, 0, 0, 0, 0, 0, false);
+  Sigtab.push_back(0);
 
   std::vector<ELFSymbolData> LocalSymbolData;
   std::vector<ELFSymbolData> ExternalSymbolData;
@@ -776,6 +779,7 @@ void ELFWriter::computeSymbolTable(
       Writer.writeSymbol(StrTabBuilder.getOffset(FileNameIt->first),
                          ELF::STT_FILE | ELF::STB_LOCAL, 0, 0, ELF::STV_DEFAULT,
                          ELF::SHN_ABS, true);
+      Sigtab.push_back(0);
       ++Index;
     }
 
@@ -784,11 +788,13 @@ void ELFWriter::computeSymbolTable(
                                : StrTabBuilder.getOffset(MSD.Name);
     MSD.Symbol->setIndex(Index++);
     writeSymbol(Writer, StringIndex, MSD, Layout);
+    Sigtab.push_back(MSD.Symbol->Signature.toInt());
   }
   for (; FileNameIt != FileNames.end(); ++FileNameIt) {
     Writer.writeSymbol(StrTabBuilder.getOffset(FileNameIt->first),
                        ELF::STT_FILE | ELF::STB_LOCAL, 0, 0, ELF::STV_DEFAULT,
                        ELF::SHN_ABS, true);
+    Sigtab.push_back(0);
     ++Index;
   }
 
@@ -799,6 +805,7 @@ void ELFWriter::computeSymbolTable(
     unsigned StringIndex = StrTabBuilder.getOffset(MSD.Name);
     MSD.Symbol->setIndex(Index++);
     writeSymbol(Writer, StringIndex, MSD, Layout);
+    Sigtab.push_back(MSD.Symbol->Signature.toInt());
     assert(MSD.Symbol->getBinding() != ELF::STB_LOCAL);
   }
 
@@ -1189,6 +1196,13 @@ uint64_t ELFWriter::writeObject(MCAssembler &Asm, const MCAsmLayout &Layout) {
       addToSectionTable(AddrsigSection);
     }
 
+    MCSectionELF *SigtabSection = nullptr;
+    if (OWriter.EmitC18NSignatureSection) {
+      SigtabSection = Ctx.getELFSection(".c18n.signature",
+                                        ELF::SHT_CHERI_C18N_SIG, 0, 1);
+      SectionIndexMap[SigtabSection] = addToSectionTable(SigtabSection);
+    }
+
     // Compute symbol table information.
     computeSymbolTable(Asm, Layout, SectionIndexMap, RevGroupMap,
                        SectionOffsets);
@@ -1209,6 +1223,12 @@ uint64_t ELFWriter::writeObject(MCAssembler &Asm, const MCAsmLayout &Layout) {
       writeAddrsigSection();
       uint64_t SecEnd = W.OS.tell();
       SectionOffsets[AddrsigSection] = std::make_pair(SecStart, SecEnd);
+    }
+
+    if (OWriter.EmitC18NSignatureSection) {
+      uint64_t SecStart = W.OS.tell();
+      W.write<ArrayRef<uint8_t>>(Sigtab);
+      SectionOffsets[SigtabSection] = std::make_pair(SecStart, W.OS.tell());
     }
   }
 
