@@ -1106,6 +1106,9 @@ void AArch64AsmPrinter::emitFunctionEntryLabel() {
     TS->emitDirectiveVariantPCS(CurrentFnSym);
   }
 
+  if (STI->hasMorelloFuncSignature())
+    OutStreamer->emitC18NSignature(CurrentFnSym, MF->Signature, true);
+
   return AsmPrinter::emitFunctionEntryLabel();
 }
 
@@ -1494,6 +1497,26 @@ void AArch64AsmPrinter::emitInstruction(const MachineInstr *MI) {
 
   AArch64TargetStreamer *TS =
     static_cast<AArch64TargetStreamer *>(OutStreamer->getTargetStreamer());
+
+  // Emit precomputed caller signatures only for calls surviving to assembly.
+  if (STI->hasMorelloFuncSignature() && MI->isCall() &&
+      !MI->hasUnmodeledSideEffects() && MI->getNumOperands() > 0) {
+    const MachineOperand &Target = MI->getOperand(0);
+    if (Target.isGlobal()) {
+      const GlobalValue *GV = Target.getGlobal();
+      if (!GV->hasLocalLinkage()) {
+        auto It = MF->CallSignatures.find(GV);
+        if (It != MF->CallSignatures.end() && It->second.valid)
+          OutStreamer->emitC18NSignature(getSymbol(GV), It->second, false);
+      }
+    } else if (Target.isSymbol()) {
+      auto It = MF->ExtCallSignatures.find(Target.getSymbolName());
+      if (It != MF->ExtCallSignatures.end() && It->second.valid)
+        OutStreamer->emitC18NSignature(
+            GetExternalSymbolSymbol(Target.getSymbolName()), It->second, false);
+    }
+  }
+
   // Do any manual lowerings.
   switch (MI->getOpcode()) {
   default:

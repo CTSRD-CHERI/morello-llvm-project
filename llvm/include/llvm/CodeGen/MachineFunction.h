@@ -22,6 +22,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/GraphTraits.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/ilist.h"
 #include "llvm/ADT/iterator.h"
 #include "llvm/CodeGen/MachineBasicBlock.h"
@@ -33,6 +34,7 @@
 #include "llvm/Support/AtomicOrdering.h"
 #include "llvm/Support/Compiler.h"
 #include "llvm/Support/Recycler.h"
+#include "llvm/Support/SymbolSignature.h"
 #include "llvm/Target/TargetOptions.h"
 #include <cassert>
 #include <cstdint>
@@ -498,6 +500,12 @@ private:
   friend struct ilist_traits<MachineInstr>;
 
 public:
+  SymbolSignature Signature{};
+  /// Caller signatures for direct calls to IR-declared functions.
+  DenseMap<const GlobalValue *, SymbolSignature> CallSignatures;
+  /// Caller signatures for backend-synthesized ExternalSymbol calls (no IR GV).
+  StringMap<SymbolSignature> ExtCallSignatures;
+
   using VariableDbgInfoMapTy = SmallVector<VariableDbgInfo, 4>;
   VariableDbgInfoMapTy VariableDbgInfos;
 
