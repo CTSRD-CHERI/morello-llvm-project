@@ -297,6 +297,9 @@ public:
   bool hasMorelloTgotTlsCompat() const {
     return hasPureCap() && Internal_HasMorelloTgotTlsCompat;
   }
+  bool hasMorelloFuncSignature() const {
+    return hasPureCap() && Internal_HasMorelloFuncSignature;
+  }
 
   bool isLittleEndian() const { return IsLittle; }
 
