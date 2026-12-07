@@ -720,8 +720,18 @@ public:
   using Ent = uint8_t;
   SignatureSection();
   size_t getSize() const override;
+  void finalizeContents() override;
   void writeTo(uint8_t *buf) override;
   bool isNeeded() const override;
+  void addAnonSym(Symbol *sym);
+  uint32_t getAnonSymIndex(const Symbol *sym) const {
+    return anonSymNums.lookup(sym);
+  }
+
+private:
+  std::mutex mu;
+  SmallVector<Symbol *, 0> anonSyms;
+  llvm::DenseMap<const Symbol *, uint32_t> anonSymNums;
 };
 
 // Outputs GNU Hash section. For detailed explanation see:
