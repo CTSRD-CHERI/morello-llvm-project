@@ -19,6 +19,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/Object/ELF.h"
 #include "llvm/Support/Compiler.h"
+#include "llvm/Support/SymbolSignature.h"
 #include <tuple>
 
 namespace lld {
@@ -280,6 +281,8 @@ public:
 
 private:
   bool shouldReplace(const Defined &other) const;
+  void resolveSignature(llvm::SymbolSignature oldSig, InputFile *oldFile,
+                        const Symbol &other);
 
 protected:
   Symbol(Kind k, InputFile *file, StringRef name, uint8_t binding,
@@ -297,6 +300,7 @@ protected:
     sym.binding = binding;
     sym.stOther = (stOther & ~3) | sym.visibility();
     sym.symbolKind = k;
+    sym.signature = signature;
   }
 
 public:
@@ -335,6 +339,8 @@ public:
   // postScanRelocations().
   uint32_t auxIdx;
   uint32_t dynsymIndex;
+  // The signature of the symbol as specified in section .c18n.signature.
+  llvm::SymbolSignature signature{};
 
   // This field is a index to the symbol's version definition.
   uint16_t verdefIndex;

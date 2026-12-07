@@ -248,6 +248,7 @@ struct Config {
   bool gnuHash = false;
   bool gnuUnique;
   bool hasDynSymTab;
+  bool hasSigTab = false;
   bool ignoreDataAddressEquality;
   bool ignoreFunctionAddressEquality;
   bool ltoCSProfileGenerate;

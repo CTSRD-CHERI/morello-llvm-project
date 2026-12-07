@@ -18,6 +18,7 @@
 #include "llvm/BinaryFormat/Magic.h"
 #include "llvm/Object/ELF.h"
 #include "llvm/Support/MemoryBufferRef.h"
+#include "llvm/Support/SymbolSignature.h"
 #include "llvm/Support/Threading.h"
 
 namespace llvm {
@@ -220,6 +221,7 @@ protected:
   StringRef stringTable;
   const void *elfShdrs = nullptr;
   const void *elfSyms = nullptr;
+  const llvm::SymbolSignature *elfSigs = nullptr;
   uint32_t numELFShdrs = 0;
   uint32_t numELFSyms = 0;
   uint32_t firstGlobal = 0;
